@@ -1,5 +1,6 @@
 
 import 'package:flutter/material.dart';
+import 'package:translator/translator.dart';
 
 void main() {
   runApp(const MiniChatApp());
@@ -38,9 +39,12 @@ class MiniChatApp extends StatelessWidget {
 class ChatMessage {
   final String sender;
   final String english;
-  final String telugu;
+  String telugu;
   final String time;
+
   bool showTelugu;
+  bool isTranslating;
+  String? translationError;
 
   ChatMessage({
     required this.sender,
@@ -48,6 +52,8 @@ class ChatMessage {
     required this.telugu,
     required this.time,
     this.showTelugu = false,
+    this.isTranslating = false,
+    this.translationError,
   });
 }
 
@@ -60,8 +66,13 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final TextEditingController _controller = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
+  final TextEditingController _controller =
+      TextEditingController();
+
+  final ScrollController _scrollController =
+      ScrollController();
+
+  final GoogleTranslator _translator = GoogleTranslator();
 
   // Initial sample messages
   final List<ChatMessage> messages = [
@@ -97,28 +108,61 @@ class _ChatScreenState extends State<ChatScreen> {
     ),
   ];
 
-  // Send a new message
-  void sendMessage() {
+  // Send a new message and translate automatically
+  Future<void> sendMessage() async {
     String text = _controller.text.trim();
 
     if (text.isEmpty) {
       return;
     }
 
+    // Create a new message
+    final newMessage = ChatMessage(
+      sender: 'Me',
+      english: text,
+      telugu: '',
+      time: TimeOfDay.now().format(context),
+      isTranslating: true,
+    );
+
+    // Display message immediately
     setState(() {
-      messages.add(
-        ChatMessage(
-          sender: 'Me',
-          english: text,
-          telugu: '',
-          time: TimeOfDay.now().format(context),
-        ),
-      );
+      messages.add(newMessage);
+      _controller.clear();
     });
 
-    _controller.clear();
-
     // Scroll to the latest message
+    _scrollToBottom();
+
+    // Automatically translate English into Telugu
+    try {
+      final translation = await _translator.translate(
+        text,
+        from: 'en',
+        to: 'te',
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        newMessage.telugu = translation.text;
+        newMessage.isTranslating = false;
+        newMessage.translationError = null;
+      });
+
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        newMessage.isTranslating = false;
+        newMessage.translationError =
+            'Translation failed. Please try again.';
+      });
+    }
+  }
+
+  // Scroll to bottom
+  void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
@@ -162,7 +206,9 @@ class _ChatScreenState extends State<ChatScreen> {
               children: [
                 Text(
                   'Mini Chat',
-                  style: TextStyle(fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 Text(
                   'Ravi',
@@ -192,7 +238,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
 
-          // Input field and send button
+          // Message input and send button
           MessageInput(
             controller: _controller,
             onSend: sendMessage,
@@ -225,15 +271,20 @@ class MessageBubble extends StatelessWidget {
         constraints: const BoxConstraints(maxWidth: 300),
         margin: const EdgeInsets.symmetric(vertical: 6),
         padding: const EdgeInsets.all(12),
+
         decoration: BoxDecoration(
           color: isMe
               ? Theme.of(context).colorScheme.primaryContainer
-              : Theme.of(context).colorScheme.surfaceContainerHighest,
+              : Theme.of(context)
+                  .colorScheme
+                  .surfaceContainerHighest,
           borderRadius: BorderRadius.circular(16),
         ),
+
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Sender name
             Text(
               message.sender,
               style: const TextStyle(
@@ -244,6 +295,7 @@ class MessageBubble extends StatelessWidget {
 
             const SizedBox(height: 6),
 
+            // Display English or Telugu message
             Text(
               message.showTelugu && message.telugu.isNotEmpty
                   ? message.telugu
@@ -253,6 +305,20 @@ class MessageBubble extends StatelessWidget {
 
             const SizedBox(height: 6),
 
+            // Translation error
+            if (message.translationError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 5),
+                child: Text(
+                  message.translationError!,
+                  style: const TextStyle(
+                    color: Colors.red,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+
+            // Time and translation button
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -266,14 +332,36 @@ class MessageBubble extends StatelessWidget {
                   ),
                 ),
 
-                if (message.telugu.isNotEmpty) ...[
+                // Translation loading indicator
+                if (message.isTranslating) ...[
+                  const SizedBox(width: 12),
+                  const SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  const Text(
+                    'Translating...',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                ]
+
+                // Translate / English button
+                else if (message.telugu.isNotEmpty) ...[
                   const SizedBox(width: 12),
                   InkWell(
                     onTap: onTranslate,
                     child: Text(
-                      message.showTelugu ? 'English' : 'Translate',
+                      message.showTelugu
+                          ? 'English'
+                          : 'Translate',
                       style: TextStyle(
-                        color: Theme.of(context).colorScheme.primary,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .primary,
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
                       ),
@@ -304,6 +392,7 @@ class MessageInput extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(12),
+
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surface,
         boxShadow: [
@@ -313,6 +402,7 @@ class MessageInput extends StatelessWidget {
           ),
         ],
       ),
+
       child: Row(
         children: [
           Expanded(
@@ -320,6 +410,7 @@ class MessageInput extends StatelessWidget {
               controller: controller,
               minLines: 1,
               maxLines: 3,
+
               decoration: InputDecoration(
                 hintText: 'Type a message...',
                 filled: true,
@@ -332,6 +423,7 @@ class MessageInput extends StatelessWidget {
                   vertical: 12,
                 ),
               ),
+
               onSubmitted: (_) => onSend(),
             ),
           ),
